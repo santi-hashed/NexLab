@@ -1,0 +1,188 @@
+name: Crear IPA
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Escribir el codigo
+        run: |
+          cat > app.swift <<'FIN'
+          import SwiftUI
+          import WebKit
+
+          let homeURL = "nexlab://home"
+          let homeHTML = #"""
+          <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Nexlab</title><style>
+          body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#fff;color:#1b2030;font-family:system-ui,sans-serif;overflow:hidden}
+          h1{margin:0;font-size:clamp(56px,18vw,96px);letter-spacing:-3px;display:flex}
+          h1 span{display:inline-block;color:#3b4ee8;animation:piece .7s cubic-bezier(.2,1.4,.4,1) both}
+          h1 span:nth-child(n+4){color:#8a3ffc}
+          form{width:min(580px,calc(100% - 32px));display:flex;flex-direction:column;align-items:center;gap:22px}
+          input{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:14px 22px;border:1px solid #d6d9e3;border-radius:30px;box-shadow:0 2px 10px #0000001a;background:inherit;color:inherit;animation:grow .6s .9s ease-out both}
+          div{display:flex;gap:12px}
+          button{font:inherit;font-size:14px;padding:10px 16px;border:0;border-radius:6px;background:#eef0f7;color:inherit;animation:left .5s 1.3s ease-out both}
+          button+button{animation-name:right}
+          @keyframes piece{from{opacity:0;transform:translate(var(--x),var(--y)) rotate(var(--r)) scale(.3)}}
+          @keyframes grow{from{opacity:0;transform:scaleX(.1)}}
+          @keyframes left{from{opacity:0;transform:translateX(-60vw)}}
+          @keyframes right{from{opacity:0;transform:translateX(60vw)}}
+          @media (prefers-color-scheme:dark){body{background:#12141c;color:#eceef5}input{border-color:#343a4d}button{background:#232735}}
+          @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+          </style></head><body>
+          <h1 aria-label="nexlab"><span style="--x:-40vw;--y:-30vh;--r:-200deg">n</span><span style="--x:-10vw;--y:45vh;--r:160deg;animation-delay:.08s">e</span><span style="--x:5vw;--y:-45vh;--r:-120deg;animation-delay:.16s">x</span><span style="--x:-20vw;--y:40vh;--r:220deg;animation-delay:.24s">l</span><span style="--x:15vw;--y:-40vh;--r:-180deg;animation-delay:.32s">a</span><span style="--x:45vw;--y:25vh;--r:200deg;animation-delay:.4s">b</span></h1>
+          <form action="https://www.google.com/search" method="get">
+          <input name="q" type="search" placeholder="Buscar en nexlab" autocomplete="off" required>
+          <div><button type="submit">Buscar con nexlab</button><button type="submit" name="btnI" value="1">Voy a tener suerte</button></div>
+          </form></body></html>
+          """#
+
+          final class Home: NSObject, WKURLSchemeHandler {
+              func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+                  let data = Data(homeHTML.utf8)
+                  task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
+                  task.didReceive(data)
+                  task.didFinish()
+              }
+              func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+          }
+
+          final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+              let web: WKWebView
+              @Published var address = ""
+              @Published var desktop = true
+
+              override init() {
+                  let config = WKWebViewConfiguration()
+                  config.setURLSchemeHandler(Home(), forURLScheme: "nexlab")
+                  web = WKWebView(frame: .zero, configuration: config)
+                  super.init()
+                  web.navigationDelegate = self
+                  web.uiDelegate = self
+                  web.allowsBackForwardNavigationGestures = true
+                  home()
+              }
+
+              func home() { web.load(URLRequest(url: URL(string: homeURL)!)) }
+
+              func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                           decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+                  let isHome = action.request.url?.scheme == "nexlab"
+                  preferences.preferredContentMode = (desktop && !isHome) ? .desktop : .mobile
+                  decisionHandler(.allow, preferences)
+              }
+
+              func open(_ input: String) {
+                  let t = input.trimmingCharacters(in: .whitespaces)
+                  if t.isEmpty { return }
+                  var url: URL?
+                  if t.hasPrefix("http://") || t.hasPrefix("https://") {
+                      url = URL(string: t)
+                  } else if t.contains(".") && !t.contains(" ") {
+                      url = URL(string: "https://" + t)
+                  }
+                  if url == nil {
+                      var c = URLComponents(string: "https://www.google.com/search")!
+                      c.queryItems = [URLQueryItem(name: "q", value: t)]
+                      url = c.url
+                  }
+                  web.load(URLRequest(url: url!))
+              }
+
+              func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+                  let u = webView.url?.absoluteString ?? ""
+                  address = u.hasPrefix(homeURL) ? "" : u
+              }
+
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                           for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  if action.targetFrame == nil { webView.load(action.request) }
+                  return nil
+              }
+          }
+
+          struct WebView: UIViewRepresentable {
+              let web: WKWebView
+              func makeUIView(context: Context) -> WKWebView { web }
+              func updateUIView(_ view: WKWebView, context: Context) {}
+          }
+
+          struct ContentView: View {
+              @StateObject var browser = Browser()
+              @State var ready = false
+              var body: some View {
+                  VStack(spacing: 0) {
+                      TextField("Busca en nexlab o escribe una dirección", text: $browser.address)
+                          .textFieldStyle(.roundedBorder)
+                          .keyboardType(.webSearch)
+                          .textInputAutocapitalization(.never)
+                          .disableAutocorrection(true)
+                          .onSubmit { browser.open(browser.address) }
+                          .padding(8)
+                          .offset(y: ready ? 0 : -150)
+                          .opacity(ready ? 1 : 0)
+                      WebView(web: browser.web)
+                      HStack {
+                          Button { browser.web.goBack() } label: { Image(systemName: "chevron.left").frame(maxWidth: .infinity) }
+                          Button { browser.web.goForward() } label: { Image(systemName: "chevron.right").frame(maxWidth: .infinity) }
+                          Button { browser.home() } label: { Image(systemName: "house").frame(maxWidth: .infinity) }
+                          Button { browser.web.reload() } label: { Image(systemName: "arrow.clockwise").frame(maxWidth: .infinity) }
+                          Button(browser.desktop ? "PC" : "Móvil") { browser.desktop.toggle(); browser.web.reload() }.frame(maxWidth: .infinity)
+                      }
+                      .padding(12)
+                      .offset(y: ready ? 0 : 150)
+                      .opacity(ready ? 1 : 0)
+                  }
+                  .onAppear { withAnimation(.spring().delay(1.2)) { ready = true } }
+              }
+          }
+
+          @main
+          struct NexlabApp: App {
+              var body: some Scene { WindowGroup { ContentView() } }
+          }
+          FIN
+          mkdir -p Payload/Nexlab.app
+          cat > Payload/Nexlab.app/Info.plist <<'FIN'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>CFBundleExecutable</key>
+          	<string>Nexlab</string>
+          	<key>CFBundleIdentifier</key>
+          	<string>app.navegador</string>
+          	<key>CFBundleName</key>
+          	<string>Nexlab</string>
+          	<key>CFBundlePackageType</key>
+          	<string>APPL</string>
+          	<key>CFBundleShortVersionString</key>
+          	<string>1.0</string>
+          	<key>CFBundleSupportedPlatforms</key>
+          	<array>
+          		<string>iPhoneOS</string>
+          	</array>
+          	<key>CFBundleVersion</key>
+          	<string>2</string>
+          	<key>MinimumOSVersion</key>
+          	<string>15.0</string>
+          	<key>UIDeviceFamily</key>
+          	<array>
+          		<integer>1</integer>
+          		<integer>2</integer>
+          	</array>
+          	<key>UILaunchScreen</key>
+          	<dict/>
+          </dict>
+          </plist>
+          FIN
+      - name: Compilar y empaquetar
+        run: |
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 -parse-as-library app.swift -o Payload/Nexlab.app/Nexlab
+          zip -r Nexlab.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexlab-IPA
+          path: Nexlab.ipa
